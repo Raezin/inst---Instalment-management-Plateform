@@ -1,0 +1,11 @@
+node_modules/
+.pnpm-store/
+build/
+out/
+cache/
+coverage/
+.deployments/
+*.log
+.env
+.env.*
+!.env.example

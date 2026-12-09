@@ -1,0 +1,15 @@
+{
+  "name": "inst",
+  "version": "1.0.0",
+  "private": true,
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "build": "pnpm -r --if-present build",
+    "compile": "pnpm --filter @inst/contracts compile",
+    "contracts:compile": "pnpm --filter @inst/contracts compile",
+    "contracts:node": "pnpm --filter @inst/contracts node",
+    "contracts:deploy": "pnpm --filter @inst/contracts deploy",
+    "contracts:scenario": "pnpm --filter @inst/contracts scenario",
+    "test:local": "pnpm --filter @inst/contracts test:local"
+  }
+}

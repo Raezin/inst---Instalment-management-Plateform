@@ -1,0 +1,21 @@
+{
+  "name": "@inst/contracts",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "compile": "node scripts/compile.js",
+    "build": "node scripts/compile.js",
+    "node": "hardhat node",
+    "deploy": "node scripts/deploy.js",
+    "scenario": "node scripts/scenario.js",
+    "test:local": "pnpm run compile && pnpm run scenario"
+  },
+  "dependencies": {
+    "@openzeppelin/contracts": "^5.0.2",
+    "ethers": "^6.17.0",
+    "solc": "^0.8.36"
+  },
+  "devDependencies": {
+    "hardhat": "^2.22.17"
+  }
+}

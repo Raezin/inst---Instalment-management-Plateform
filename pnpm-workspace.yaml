@@ -1,0 +1,10 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+onlyBuiltDependencies:
+  - keccak
+
+overrides:
+  tmp: 0.2.7
+  ws: 8.23.1
