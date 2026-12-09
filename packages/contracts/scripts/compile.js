@@ -28,11 +28,12 @@ const input = {
 };
 
 function findImports(p) {
+  const normalized = p.replace(/\\/g, "/");
   const candidates = [
-    path.join(root, "node_modules", p),
-    path.join(root, p),
-    path.join(root, "src", p),
-    path.resolve(root, "src", p),
+    path.join(root, "node_modules", normalized),
+    path.join(root, normalized),
+    path.join(root, "src", normalized),
+    path.resolve(root, "src", normalized),
   ];
   for (const c of candidates) if (fs.existsSync(c)) return { contents: fs.readFileSync(c, "utf8") };
   return { error: "not found: " + p };

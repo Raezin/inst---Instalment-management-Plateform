@@ -1,5 +1,16 @@
 {
   "name": "@inst/web",
   "version": "1.0.0",
-  "private": true
+  "private": true,
+  "scripts": {
+    "dev": "node scripts/serve.js",
+    "start": "node scripts/serve.js",
+    "test": "node scripts/ui-test.js"
+  },
+  "dependencies": {
+    "ethers": "^6.17.0"
+  },
+  "devDependencies": {
+    "playwright": "^1.57.0"
+  }
 }

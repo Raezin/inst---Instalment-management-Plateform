@@ -7,6 +7,7 @@
     "build": "node scripts/compile.js",
     "node": "hardhat node",
     "deploy": "node scripts/deploy.js",
+    "deploy:testnet": "node scripts/deploy-testnet.js",
     "scenario": "node scripts/scenario.js",
     "test:local": "pnpm run compile && pnpm run scenario"
   },

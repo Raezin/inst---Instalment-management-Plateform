@@ -8,8 +8,10 @@
     "compile": "pnpm --filter @inst/contracts compile",
     "contracts:compile": "pnpm --filter @inst/contracts compile",
     "contracts:node": "pnpm --filter @inst/contracts node",
-    "contracts:deploy": "pnpm --filter @inst/contracts deploy",
-    "contracts:scenario": "pnpm --filter @inst/contracts scenario",
-    "test:local": "pnpm --filter @inst/contracts test:local"
+    "contracts:deploy": "pnpm --filter @inst/contracts run deploy",
+    "contracts:scenario": "pnpm --filter @inst/contracts run scenario",
+    "test:local": "pnpm --filter @inst/contracts run test:local",
+    "web:dev": "pnpm --filter @inst/web run dev",
+    "web:test": "pnpm --filter @inst/web run test"
   }
 }

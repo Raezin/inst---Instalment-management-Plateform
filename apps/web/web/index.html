@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#08111f">
+<title>inst — Buy now, pay later</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="rail">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"></span><span>inst</span></div>
+    <nav id="nav" aria-label="Sections">
+      <button data-tab="buy"><span class="nav-icon">01</span><span>Buy</span></button>
+      <button data-tab="sell"><span class="nav-icon">02</span><span>Sell</span></button>
+      <button data-tab="lend"><span class="nav-icon">03</span><span>Pool</span></button>
+      <button data-tab="activity"><span class="nav-icon">04</span><span>Activity</span></button>
+    </nav>
+    <div class="dev" id="dev"></div>
+    <div class="rail-foot" id="railFoot"></div>
+  </aside>
+  <main>
+    <header class="top">
+      <div id="netchip" class="netchip"></div>
+      <div class="top-right">
+        <div id="acct"></div>
+        <div id="bal" class="bal"></div>
+      </div>
+    </header>
+    <div id="view" class="view" aria-live="polite"></div>
+  </main>
+</div>
+<div id="toasts" class="toasts" role="status"></div>
+<script src="/vendor/ethers.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
