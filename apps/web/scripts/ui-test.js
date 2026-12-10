@@ -14,18 +14,19 @@ const check = (name, ok, extra = "") => { ok ? pass++ : fail++; console.log(`   
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1 });
   const page = await ctx.newPage();
   const problems = [];
+  let priorToastIds = new Set();
   page.on("pageerror", (e) => problems.push("pageerror: " + e.message));
   page.on("console", (m) => { if (m.type() === "error") problems.push("console: " + m.text()); });
   const shot = (n) => page.screenshot({ path: path.join(SHOTS, n + ".png") });
-  const clearToasts = () => page.evaluate(() => (document.querySelector("#toasts").innerHTML = ""));
+  const clearToasts = async () => { priorToastIds = new Set(await page.locator("#toasts .toast").evaluateAll((items) => items.map((item) => item.dataset.toastId))); };
   const waitToast = async (text, ms = 25000) => {
     const t0 = Date.now();
     while (Date.now() - t0 < ms) {
-      const r = await page.evaluate((text) => {
-        const ts = [...document.querySelectorAll(".toast")];
+      const r = await page.evaluate(({ text, priorIds }) => {
+        const ts = [...document.querySelectorAll(".toast")].filter((toast) => !priorIds.includes(toast.dataset.toastId));
         const e = ts.find((t) => t.classList.contains("error")); if (e) return { err: e.textContent };
         const s = ts.find((t) => t.textContent.includes(text)); return s ? { ok: true } : null;
-      }, text);
+      }, { text, priorIds: [...priorToastIds] });
       if (r && r.err) throw new Error("Error toast: " + r.err);
       if (r && r.ok) return;
       await page.waitForTimeout(150);
@@ -52,7 +53,8 @@ const check = (name, ok, extra = "") => { ok ? pass++ : fail++; console.log(`   
   await page.fill("#rDays", "180"); await clickWait("#rBtn", "registered as a seller");
   await page.waitForSelector("#iBtn");
   await page.fill("#iPrice", "50"); await clickWait("#iBtn", "Invoice created");
-  const inv1 = (await page.textContent("#iOut b")).replace("#", "");
+  const firstInvoiceLink = await page.locator("#iOut a.share-url").getAttribute("href");
+  const inv1 = (firstInvoiceLink.match(/#invoice=(\d+)/) || [])[1] || "";
   check("invoice 1 created", inv1 === "1", "#" + inv1);
   await page.fill("#iPrice", "200"); await clickWait("#iBtn", "Invoice created");
   await page.fill("#iPrice", "50"); await clickWait("#iBtn", "Invoice created");
@@ -71,7 +73,7 @@ const check = (name, ok, extra = "") => { ok ? pass++ : fail++; console.log(`   
   check("preview shows 'Pay now' of 20 (40% of 50)", /Pay now[\s\S]*20/.test(prev), prev.replace(/\s+/g, " ").slice(0, 90));
   check("first plan: down payment slider starts at 40%", (await page.inputValue("#dIn")) === "40");
   await clearToasts(); await page.click("#buyInst"); await waitToast("Plan started"); await page.waitForTimeout(1200);
-  check("plan #1 card appears", (await page.textContent("#plans")).includes("Plan #1"));
+  check("plan #1 card appears", /PLAN #1/i.test(await page.textContent("#plans")));
   await shot("04-plan-open");
   for (let i = 0; i < 3; i++) { await clickWait("[data-pay]", "Payment received"); await page.waitForTimeout(1200); }
   check("plan shows paid off", (await page.textContent("#plans")).includes("Paid off"));
@@ -101,7 +103,7 @@ const check = (name, ok, extra = "") => { ok ? pass++ : fail++; console.log(`   
   await clickWait("[data-default]", "marked as defaulted"); await page.waitForTimeout(1500);
   const rt = await page.textContent("#ruler");
   check("score fell to 20.0 and installments locked", rt.includes("20.0") && rt.includes("locked"));
-  check("debt banner offers repayment", (await page.textContent("#debt")).includes("You owe"));
+  check("debt banner offers repayment", (await page.textContent("#debt")).includes("Outstanding debt") && (await page.textContent("#debt")).includes("Repay balance"));
   await shot("08-defaulted");
   // bad buyer tries a new installment plan
   await page.fill("#invId", "4"); await page.click("#invForm button"); await page.waitForTimeout(900);
