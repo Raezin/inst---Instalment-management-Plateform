@@ -7,8 +7,12 @@ const { config } = require("./scripts/serve.js");
 
 export default defineConfig({
   root: "web",
+  define: { "import.meta.env.VERCEL": JSON.stringify(process.env.VERCEL || "") },
   plugins: [react(), {
     name: "local-deployment-config",
+    generateBundle() {
+      this.emitFile({ type: "asset", fileName: "config.json", source: JSON.stringify(config()) });
+    },
     configureServer(server) {
       server.middlewares.use("/config.json", (_req, res) => {
         try {

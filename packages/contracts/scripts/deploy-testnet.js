@@ -59,6 +59,11 @@ if (fs.existsSync(localEnv)) {
   const c = await deployAll(wallet, { demo, tokenAddress: TOKEN_ADDRESS });
   const out = { chainId: Number(net.chainId), demo, deployer: who };
   for (const [k, v] of Object.entries(c)) out[k] = await v.getAddress();
+  const deploymentReceipts = await Promise.all(Object.values(c)
+    .map((contract) => contract.deploymentTransaction?.())
+    .filter(Boolean)
+    .map((tx) => provider.getTransactionReceipt(tx.hash)));
+  out.fromBlock = Math.min(...deploymentReceipts.filter(Boolean).map((receipt) => receipt.blockNumber));
   const file = path.join(__dirname, "..", `deployments.${net.chainId}.json`);
   fs.writeFileSync(file, JSON.stringify(out, null, 2));
   console.log(out, "\nSaved to", file);

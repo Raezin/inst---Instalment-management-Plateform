@@ -13,6 +13,12 @@
     "contracts:scenario": "pnpm --filter @inst/contracts run scenario",
     "test:local": "pnpm --filter @inst/contracts run test:local",
     "web:dev": "pnpm --filter @inst/web run dev",
+    "web:dev:aevum": "node scripts/start-aevum-web.js",
+    "web:build:aevum": "node scripts/build-aevum-web.js",
     "web:test": "pnpm --filter @inst/web run test"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.2.2",
+    "ethers": "^6.17.0"
   }
 }

@@ -23,13 +23,14 @@ pnpm contracts:deploy    # deploy locally
 pnpm test:local          # compile and run the local scenario
 pnpm web:test            # run browser walkthrough (start pnpm start first)
 pnpm build               # run build scripts across all workspaces
+pnpm web:build:aevum     # build static frontend with Aevum addresses for Vercel
 ```
 
 `pnpm start` compiles contracts, starts Hardhat at port 8545 (or reuses an existing local chain), deploys the contracts, writes `packages/contracts/deployments.local.json`, and starts Vite at <http://localhost:5173>. Press Ctrl+C to stop the servers started by this command.
 
 # Pay-Later contracts (trust-gated installments)
 
-Status: local verification passes (44/44 contract checks, 18/18 browser checks, and production build). No Aevum testnet deployment has been made yet.
+Status: local verification passes (44/44 contract checks, 18/18 browser checks, and production build). The contracts are deployed on QDay Aevum testnet.
 
 ## Contracts (`packages/contracts/src/`)
 | Contract | Role |
@@ -84,4 +85,30 @@ Copy `packages/contracts/.env.example` to the ignored `packages/contracts/.env.l
 pnpm --filter @inst/contracts deploy:testnet
 ```
 
-The script writes `packages/contracts/deployments.44005.json`. `DEMO=true` (the default) sets one contract day to 30 seconds and is immutable after deployment; set `DEMO=false` before deploying for real-length days. To serve the deployed app, set `DEPLOYMENTS_FILE` to the absolute path of that file, then run `pnpm build` and `pnpm --filter @inst/web start`. The server uses the Aevum RPC and explorer by default for a non-local deployment; environment variables can override them.
+The script writes `packages/contracts/deployments.44005.json`, including the deployment start block for activity history. `DEMO=true` (the default) sets one contract day to 30 seconds and is immutable after deployment; set `DEMO=false` before deploying for real-length days.
+
+Current deployment:
+
+| Contract | Address |
+|---|---|
+| TrustRegistry | `0xE2C51E64F664B20720e7b576ba255d20E3208668` |
+| AgentRiskRegistry | `0x512f0B628B775981c362C095B41950FC98Efe487` |
+| MerchantRegistry | `0x946b456BF6b89F2F189b19e7bB9F07b2e46A029C` |
+| LiquidityPool | `0x7D977AAbF37402EF8CDaCF9a2898Ad73c5a073b0` |
+| InstallmentManager | `0xfe692Cf22AF35EDf9230345EAD9C4c53C4569c25` |
+
+Run `pnpm web:dev:aevum` to start a separate Aevum-connected frontend at <http://localhost:5174>. `pnpm start` remains the local-chain app at <http://localhost:5173>. Connect a wallet on Aevum testnet (chain ID `44005`) when prompted.
+
+## Wallet profiles and Vercel Postgres
+
+The unauthenticated landing page opens before a wallet connects. First-time wallets sign a one-time wallet challenge, then choose a buyer or seller workspace. Vercel Functions verify the signature and save the profile to Postgres. Sessions use an HttpOnly, same-site cookie; the browser never receives the database connection or session signing secret. The rule-based inst agent shows persistent status and transaction updates; it does not use AI or send transactions without the user's wallet approval.
+
+To enable persistent profiles and deploy on Vercel:
+
+1. Create a Vercel project from this repository with the repository root as its project root. `vercel.json` sets the install command, Aevum build command, output directory, and SPA rewrite.
+2. In the Vercel project Storage/Marketplace area, install the **Neon Postgres** integration and connect it to this project. It injects `DATABASE_URL` for the serverless API. Profiles are structured records, so Postgres is used instead of file storage or a deprecated KV product.
+3. Add a server-only `AUTH_SECRET` in Vercel Project Settings. Generate a random value of at least 32 characters; do not prefix it with `VITE_`.
+4. Deploy from the repository with `vercel --prod`, or connect the repository for automatic deployments. Vercel builds the Vite frontend and deploys the `/api` wallet-auth and profile functions together.
+5. For local full-stack development, install the Vercel CLI, link the project, pull its development environment, and use `vercel dev`. Plain `pnpm web:dev:aevum` remains useful for the UI and stores profiles in the current browser only.
+
+The API creates `wallet_profiles` and `wallet_challenges` tables on first use. Challenges expire after five minutes and can only be used once. The profile API derives the wallet address from the signed, HttpOnly session rather than trusting an address sent by the browser.
