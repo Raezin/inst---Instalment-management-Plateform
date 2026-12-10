@@ -3,9 +3,9 @@ const { ethers } = require("ethers");
 const { getDatabase } = require("../../server/database");
 const { clearSession, issueSession, json, sameOrigin } = require("../../server/session");
 
-module.exports = async function walletAuth(req, res) {
+module.exports = async function walletAuth(req, res, forcedAction = null) {
   if (!sameOrigin(req)) return json(res, 403, { error: "Cross-origin requests are not allowed." });
-  const action = Array.isArray(req.query.action) ? req.query.action[0] : req.query.action;
+  const action = forcedAction || (Array.isArray(req.query.action) ? req.query.action[0] : req.query.action);
   if (action === "logout") {
     if (req.method !== "POST") return json(res, 405, { error: "Use POST." });
     clearSession(res);
