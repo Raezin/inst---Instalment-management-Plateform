@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { ethers } from "ethers";
+import { loadWalletProfile, profileBackendConfigured, saveWalletProfile, signOutWalletProfile } from "./profileStore.js";
 
 const ZERO = ethers.ZeroAddress;
 const short = (a = "") => a ? `${a.slice(0, 6)}…${a.slice(-4)}` : "—";
@@ -29,13 +30,28 @@ function App() {
   const [invoiceRoute, setInvoiceRoute] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [toasts, setToasts] = useState([]);
+  const [agentEvents, setAgentEvents] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("inst:agent-events") || "[]"); } catch { return []; }
+  });
+  const agentEventsRef = useRef(agentEvents);
+  const profileAttemptRef = useRef(new Map());
+  const [agentOpen, setAgentOpen] = useState(false);
+  const [profile, setProfile] = useState(null);
+  const [profileSession, setProfileSession] = useState(null);
+  const [profileMode, setProfileMode] = useState("local");
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileError, setProfileError] = useState("");
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileRetry, setProfileRetry] = useState(0);
+  const [confirmAction, setConfirmAction] = useState(null);
   const [now, setNow] = useState(Math.floor(Date.now() / 1000));
 
   const notify = useCallback((message, kind = "info", hash = "") => {
-    const id = `${Date.now()}-${Math.random()}`;
-    setToasts((items) => [...items, { id, message, kind, hash }]);
-    setTimeout(() => setToasts((items) => items.filter((item) => item.id !== id)), kind === "error" ? 10000 : 5500);
+    const event = { id: `${Date.now()}-${Math.random()}`, message, kind, hash, at: Date.now() };
+    const next = [...agentEventsRef.current, event].slice(-40);
+    agentEventsRef.current = next;
+    setAgentEvents(next);
+    try { localStorage.setItem("inst:agent-events", JSON.stringify(next)); } catch { /* the in-memory activity feed still works */ }
   }, []);
 
   useEffect(() => {
@@ -80,6 +96,40 @@ function App() {
   }, []);
 
   useEffect(() => {
+    if (!account || !env) { setProfile(null); setProfileSession(null); setProfileLoading(false); return undefined; }
+    let active = true;
+    setProfileLoading(true);
+    setProfileError("");
+    const walletKey = account.toLowerCase();
+    let attempt = profileAttemptRef.current.get(walletKey);
+    if (!attempt) {
+      attempt = loadWalletProfile(account, signer, env.cfg.chain.id);
+      profileAttemptRef.current.set(walletKey, attempt);
+    }
+    attempt
+      .then(({ profile: saved, session, mode, notice }) => {
+        if (!active) return;
+        setProfile(saved);
+        setProfileSession(session);
+        setProfileMode(mode);
+        if (saved && !location.hash.startsWith("#invoice=")) setPage(saved.role === "seller" ? "seller" : "customer");
+        if (notice) notify(notice, "info");
+      })
+      .catch((error) => {
+        if (!active) return;
+        setProfile(null);
+        setProfileSession(null);
+        setProfileError(error.message || "Could not load this wallet profile.");
+        notify(error.message || "Could not verify wallet login.", "error");
+      })
+      .finally(() => {
+        if (profileAttemptRef.current.get(walletKey) === attempt) profileAttemptRef.current.delete(walletKey);
+        if (active) setProfileLoading(false);
+      });
+    return () => { active = false; };
+  }, [account, signer, env, profileRetry, notify]);
+
+  useEffect(() => {
     if (!env) return undefined;
     let alive = true;
     const update = async () => {
@@ -96,7 +146,7 @@ function App() {
   useEffect(() => {
     if (!env || env.cfg.chain.dev || !window.ethereum?.on) return undefined;
     const onAccountsChanged = async (accounts) => {
-      if (!accounts.length) { setAccount(""); setSigner(null); return; }
+      if (!accounts.length) { setAccount(""); setSigner(null); setProfile(null); setProfileSession(null); void signOutWalletProfile(); return; }
       try { const provider = new ethers.BrowserProvider(window.ethereum); setSigner(await provider.getSigner()); setAccount(accounts[0]); setRefreshKey((key) => key + 1); }
       catch (error) { notify(friendlyError(error), "error"); }
     };
@@ -110,6 +160,12 @@ function App() {
     setPage(next);
     setInvoiceRoute("");
     history.replaceState(null, "", `#${next}`);
+    const selectedRole = next === "seller" ? "seller" : next === "customer" ? "buyer" : "";
+    if (selectedRole && account && profile && profile.role !== selectedRole) {
+      saveWalletProfile(account, selectedRole, profileSession, profile)
+        .then((saved) => { setProfile(saved); setProfileMode(saved.mode || profileMode); })
+        .catch((error) => notify(`Workspace changed, but its profile could not be synced: ${error.message}`, "error"));
+    }
   };
 
   const connect = async () => {
@@ -130,6 +186,13 @@ function App() {
       setSigner(nextSigner); setAccount(await nextSigner.getAddress());
       notify("Wallet connected.", "success");
     } catch (error) { notify(friendlyError(error), "error"); }
+  };
+
+  const disconnect = () => {
+    void signOutWalletProfile();
+    setAccount(""); setSigner(null); setProfile(null); setProfileSession(null);
+    setProfileError(""); setPage("customer"); setInvoiceRoute("");
+    history.replaceState(null, "", location.pathname);
   };
 
   const selectDevAccount = async (index) => {
@@ -161,8 +224,29 @@ function App() {
     finally { setBusy(false); setRefreshKey((key) => key + 1); }
   };
 
+  const chooseRole = async (role) => {
+    setProfileSaving(true);
+    try {
+      const saved = await saveWalletProfile(account, role, profileSession);
+      setProfile(saved);
+      setProfileMode(saved.mode || profileMode);
+      setPage(role === "seller" ? "seller" : "customer");
+      setInvoiceRoute("");
+      history.replaceState(null, "", role === "seller" ? "#seller" : "#customer");
+      notify(role === "seller" ? "Seller workspace ready." : "Buyer workspace ready.", "success");
+    } catch (error) {
+      setProfileError(error.message || "Could not save this profile.");
+      notify(error.message || "Could not save this profile.", "error");
+    } finally { setProfileSaving(false); }
+  };
+
+  const retryProfile = () => { setProfileError(""); setProfileRetry((key) => key + 1); };
+
+  if (!account && !invoiceRoute) return <LandingPage env={env} onConnect={connect} loading={!env && !bootError} error={bootError} />;
   if (bootError) return <div className="boot-error"><div className="brand"><span className="brand-mark"/> inst</div><h1>Can’t reach the Pay Later contracts</h1><p>{bootError}</p><p className="muted">Start the configured chain and check the local deployment file, then reload this page.</p></div>;
   if (!env) return <div className="boot-loading"><span className="brand-mark"/><span>Preparing your workspace…</span></div>;
+  if (account && profileLoading) return <ProfileLoadingPage account={account} />;
+  if (account && !profile) return <RoleOnboarding account={account} error={profileError} saving={profileSaving} blocked={Boolean(profileError && profileBackendConfigured)} onRetry={retryProfile} onChoose={chooseRole} />;
 
   const pageTabs = [
     { id: "customer", label: "Customer", icon: "01" }, { id: "seller", label: "Seller", icon: "02" },
@@ -171,7 +255,7 @@ function App() {
   const pageName = page === "customer" ? "Customer" : page === "seller" ? "Seller" : page === "pool" ? "Pool" : "Activity";
   const accountControl = env.cfg.chain.dev
     ? <select id="acctSel" aria-label="Account" value={Math.max(0, devAccounts.indexOf(account))} disabled={!devAccounts.length} onChange={(e) => selectDevAccount(e.target.value)}>{devAccounts.map((a, i) => <option value={i} key={a}>Account {i} · {short(a)}</option>)}</select>
-    : account ? <button className="wallet-chip" onClick={connect}><span className="wallet-dot"/>{short(account)}</button>
+    : account ? <div className="wallet-controls"><button className="wallet-chip" onClick={connect} title="Reconnect wallet"><span className="wallet-dot"/>{short(account)}</button><button className="logout-chip" onClick={disconnect}>Log out</button></div>
       : <button className="btn connect-button" id="connect" onClick={connect}>Connect wallet</button>;
 
   return <div className="app">
@@ -196,13 +280,88 @@ function App() {
       </header>
       <div id="view" className="view" aria-live="polite">
         {page === "customer" && <CustomerPage env={env} account={account} now={now} refreshKey={refreshKey} act={act} send={send} approve={approve} startInvoice={invoiceRoute} busy={busy} />}
-        {page === "seller" && <SellerPage env={env} account={account} now={now} refreshKey={refreshKey} act={act} send={send} approve={approve} busy={busy} />}
+        {page === "seller" && <SellerPage env={env} account={account} now={now} refreshKey={refreshKey} act={act} send={send} approve={approve} busy={busy} requestConfirm={setConfirmAction} />}
         {page === "pool" && <PoolPage env={env} account={account} refreshKey={refreshKey} act={act} send={send} approve={approve} busy={busy} />}
         {page === "activity" && <ActivityPage env={env} account={account} refreshKey={refreshKey} />}
       </div>
     </main>
-    <div id="toasts" className="toasts" role="status">{toasts.map((t) => <div className={`toast ${t.kind}`} data-toast-id={t.id} key={t.id}><div>{t.message}</div>{t.hash && <div className="small muted">{env.cfg.chain.explorer ? <a href={`${env.cfg.chain.explorer}/tx/${t.hash}`} target="_blank" rel="noreferrer">{short(t.hash)}</a> : short(t.hash)}</div>}</div>)}</div>
+    {account && <AgentDock account={account} page={page} events={agentEvents} open={agentOpen} onToggle={() => setAgentOpen((value) => !value)} onNavigate={setRoute} explorer={env.cfg.chain.explorer} />}
+    {confirmAction && <ConfirmDialog action={confirmAction} onClose={() => setConfirmAction(null)} onConfirm={() => { const action = confirmAction.run; setConfirmAction(null); action(); }} />}
   </div>;
+}
+
+function LandingPage({ env, onConnect, loading, error }) {
+  const chainName = env?.cfg?.chain?.name || "QDay Aevum Testnet";
+  const disabled = Boolean(loading || error || !env);
+  const visualRef = useRef(null);
+  useEffect(() => {
+    const visual = visualRef.current;
+    if (!visual || !window.matchMedia("(pointer: fine)").matches || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return undefined;
+    const move = (event) => {
+      const bounds = visual.getBoundingClientRect();
+      const x = Math.max(-1, Math.min(1, (event.clientX - bounds.left - bounds.width / 2) / (bounds.width / 2)));
+      const y = Math.max(-1, Math.min(1, (event.clientY - bounds.top - bounds.height / 2) / (bounds.height / 2)));
+      visual.style.setProperty("--tilt-x", `${x * 8}deg`);
+      visual.style.setProperty("--tilt-y", `${y * -6}deg`);
+      visual.style.setProperty("--card-x", `${x * 12}px`);
+      visual.style.setProperty("--card-y", `${y * 8}px`);
+      visual.style.setProperty("--card-x-neg", `${x * -12}px`);
+      visual.style.setProperty("--card-y-neg", `${y * -8}px`);
+      visual.style.setProperty("--pointer-x", `${50 + x * 13}%`);
+      visual.style.setProperty("--pointer-y", `${50 + y * 13}%`);
+    };
+    const reset = () => {
+      visual.style.setProperty("--tilt-x", "0deg");
+      visual.style.setProperty("--tilt-y", "0deg");
+      visual.style.setProperty("--card-x", "0px");
+      visual.style.setProperty("--card-y", "0px");
+      visual.style.setProperty("--card-x-neg", "0px");
+      visual.style.setProperty("--card-y-neg", "0px");
+      visual.style.setProperty("--pointer-x", "50%");
+      visual.style.setProperty("--pointer-y", "50%");
+    };
+    visual.addEventListener("pointermove", move);
+    visual.addEventListener("pointerleave", reset);
+    return () => { visual.removeEventListener("pointermove", move); visual.removeEventListener("pointerleave", reset); };
+  }, []);
+  return <div className="landing-page">
+    <header className="landing-nav"><a className="landing-brand" href="#top"><span className="brand-mark"/>inst<span className="brand-divider"/>PAY LATER PROTOCOL</a><nav><a href="#how-it-works">How it works</a><a href="#for-business">For business</a><button className="btn landing-connect" disabled={disabled} onClick={onConnect}>{loading ? "Preparing network…" : error ? "Network unavailable" : "Connect wallet"} <span>↗</span></button></nav></header>
+    <main id="top" className="landing-main">
+      <section className="landing-hero">
+        <div className="landing-copy"><span className="landing-kicker"><i/> A CLEARER WAY TO PAY ON AEVUM</span><h1>Big plans.<br/><em>Smaller payments.</em></h1><p>Instalments with the terms in the open. Buyers get room to pay over time, sellers get paid up front, and every step stays visible on-chain.</p>{error && <div className="landing-network-error">Network setup needs attention. {error}<button onClick={() => window.location.reload()}>Retry ↻</button></div>}<div className="landing-actions"><button className="btn landing-connect" disabled={disabled} onClick={onConnect}>{loading ? "Preparing network…" : error ? "Network unavailable" : "Connect wallet"} <span>↗</span></button><a className="landing-secondary" href="#how-it-works">Explore how it works <span>↓</span></a></div><div className="landing-proof"><span><b>01</b> Buyer-first plans</span><span><b>02</b> Seller-set terms</span><span><b>03</b> On-chain receipts</span></div></div>
+        <div className="landing-visual" ref={visualRef} aria-hidden="true"><div className="visual-orbit orbit-one"/><div className="visual-orbit orbit-two"/><div className="visual-halo"/><div className="visual-core"><span className="core-caption">PURCHASE TOTAL</span><strong>240<span>.00</span></strong><small>tUSD8</small><div className="core-divider"/><div className="core-plan"><span><i/> 4 scheduled payments</span><b>60.00 <small>each</small></b></div></div><div className="float-card card-trust"><span className="float-icon">✳</span><div><small>TRUST TIER</small><b>Flexible checkout</b></div><span className="float-status">VERIFIED</span></div><div className="float-card card-payout"><span className="float-icon payout-icon">↗</span><div><small>SELLER PAYOUT</small><b>Settles at checkout</b></div><span className="payout-check">✓</span></div><div className="visual-spark spark-a"/><div className="visual-spark spark-b"/></div>
+      </section>
+      <section id="how-it-works" className="landing-flow"><div className="landing-section-heading"><span className="landing-kicker">ONE FLOW, TWO SIDES</span><h2>Fair terms for both sides.</h2><p>A predictable checkout for buyers. Reliable payouts and control for sellers.</p></div><div className="landing-role-grid"><article className="landing-role buyer-role"><span className="role-number">01 / BUYER</span><div className="role-illustration buyer-illustration"><span>↘</span><i/><b>pay in parts</b></div><h3>Keep your cash flow yours.</h3><p>Choose a plan your on-chain trust tier supports, see every due date before confirming, and build trust as you repay.</p><button disabled={disabled} onClick={onConnect} className="role-link">Open buyer workspace <span>↗</span></button></article><article id="for-business" className="landing-role seller-role"><span className="role-number">02 / SELLER</span><div className="role-illustration seller-illustration"><span>◈</span><i/><b>paid up front</b></div><h3>Sell with confidence.</h3><p>Set your terms, share a single-use invoice, and receive funds when the buyer checks out.</p><button disabled={disabled} onClick={onConnect} className="role-link">Open seller workspace <span>↗</span></button></article></div></section>
+      <section className="landing-bottom"><div><span className="landing-kicker"><i/> {loading ? "CONNECTING TO NETWORK" : error ? "NETWORK NEEDS ATTENTION" : "NETWORK READY"}</span><h2>Start with your wallet.<br/><em>Stay in control.</em></h2><p>Connect to {chainName}. Your wallet approves every on-chain action.</p></div><button className="btn landing-connect" disabled={disabled} onClick={onConnect}>Enter inst <span>↗</span></button></section>
+      <footer className="landing-footer"><span>© 2026 inst protocol</span><span>{chainName} · test tokens only</span><span>Clear terms. On-chain settlement.</span></footer>
+    </main>
+  </div>;
+}
+
+function ProfileLoadingPage({ account }) {
+  return <div className="profile-gate"><span className="brand-mark"/><span className="landing-kicker">VERIFYING WALLET</span><h1>Preparing your workspace</h1><p>Confirm the gas-free sign-in request in your wallet to load your profile.</p><code>{short(account)}</code></div>;
+}
+
+function RoleOnboarding({ account, error, saving, blocked, onRetry, onChoose }) {
+  return <div className="profile-gate role-gate"><a className="landing-brand" href="#"><span className="brand-mark"/>inst</a><span className="landing-kicker">YOUR WORKSPACE STARTS HERE</span><h1>How will you use inst?</h1><p>Your wallet is your sign-in. Choose the portal that fits you; you can switch workspaces later.</p><div className="onboarding-address"><span className="wallet-dot"/>{short(account)}<span>CONNECTED</span></div>{error && <div className="profile-error"><b>We couldn’t verify your profile.</b><span>{error}</span>{blocked && <button className="btn quiet" onClick={onRetry}>Retry wallet sign-in</button>}</div>}<div className="role-choice-grid"><button disabled={saving || blocked} onClick={() => onChoose("buyer")}><span className="choice-icon">◉</span><small>PERSONAL CHECKOUT</small><b>I’m buying</b><span>View plans, due dates, trust progress, and repay actions.</span><i>Continue as buyer ↗</i></button><button disabled={saving || blocked} onClick={() => onChoose("seller")}><span className="choice-icon seller-choice-icon">▣</span><small>MERCHANT PORTAL</small><b>I’m selling</b><span>Register a business, issue checkout links, and manage payouts.</span><i>Continue as seller ↗</i></button></div><div className="profile-note">{saving ? "Saving your workspace…" : "No password. Signing in only shares your public wallet address."}</div>{!blocked && <div className="local-mode-note">Vercel database is not connected yet. Your role is saved in this browser until the database is configured.</div>}</div>;
+}
+
+function AgentDock({ account, page, events, open, onToggle, onNavigate, explorer }) {
+  const context = page === "seller"
+    ? { label: "Seller actions", text: "I can guide you through invoice setup and seller controls. You approve every transaction in your wallet.", action: "Review invoices", target: "seller" }
+    : page === "pool"
+      ? { label: "Pool actions", text: "Review liquidity, utilization, and your withdrawable position. Deposits and withdrawals always need your wallet approval.", action: "Review pool", target: "pool" }
+      : page === "activity"
+        ? { label: "Activity guide", text: "On-chain receipts live in the activity view. App confirmations and errors stay in this feed.", action: "See buyer plans", target: "customer" }
+        : { label: "Buyer actions", text: "I can guide you through payment plans and trust details. Payments always wait for your wallet approval.", action: "Review payment plans", target: "customer" };
+  return <>
+    {open && <aside className="agent-panel" aria-label="Inst deterministic agent"><header><span className="agent-avatar">✳</span><div><b>inst agent</b><small>RULE-BASED · ACTIVE</small></div><button aria-label="Close agent" onClick={onToggle}>×</button></header><div className="agent-context"><span className="agent-pulse"/><div><b>{context.label}</b><p>{context.text}</p><button className="agent-action" onClick={() => { onNavigate(context.target); if (context.target === page) document.getElementById(page === "seller" ? "mInvoices" : page === "pool" ? "lStats" : "plans")?.scrollIntoView({ behavior: "smooth", block: "start" }); }}>{context.action} <span>↗</span></button></div></div><div className="agent-log-heading"><span>RECENT UPDATES</span><small>{events.length}</small></div><div className="agent-log" aria-live="polite">{events.length ? [...events].reverse().slice(0, 12).map((event) => <article key={event.id} className={`agent-event ${event.kind}`}><i/><div><b>{event.message}</b><small>{new Date(event.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}{event.hash && <> · <a href={explorer ? `${explorer}/tx/${event.hash}` : undefined} target={explorer ? "_blank" : undefined} rel="noreferrer">View transaction ↗</a></>}</small></div></article>) : <div className="agent-empty">No updates yet. Actions and confirmations will appear here.</div>}</div><footer>Deterministic rules only. No AI. No transaction executes without wallet approval.</footer><span className="agent-wallet">MONITORING {short(account)}</span></aside>}
+    <button className={`agent-launcher ${open ? "open" : ""}`} onClick={onToggle} aria-label={open ? "Close inst agent" : "Open inst agent"}><span>✳</span><b>Agent</b>{events.length > 0 && <i>{Math.min(events.length, 99)}</i>}</button>
+  </>;
+}
+
+function ConfirmDialog({ action, onClose, onConfirm }) {
+  return <div className="confirm-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="confirm-card" role="dialog" aria-modal="true" aria-labelledby="confirm-title"><span className="confirm-icon">!</span><span className="landing-kicker">REVIEW THIS ACTION</span><h2 id="confirm-title">{action.title}</h2><p>{action.message}</p><div><button className="btn quiet" onClick={onClose}>Keep account</button><button className="btn danger" onClick={onConfirm}>{action.label}</button></div></section></div>;
 }
 
 function DevClock({ env, now, onWarp }) {
@@ -390,7 +549,7 @@ async function copyValue(text) {
   catch { const field = document.createElement("textarea"); field.value = text; field.style.position = "fixed"; field.style.opacity = "0"; document.body.appendChild(field); field.select(); document.execCommand("copy"); field.remove(); }
 }
 
-function SellerPage({ env, account, now, refreshKey, act, send, approve, busy }) {
+function SellerPage({ env, account, now, refreshKey, act, send, approve, busy, requestConfirm }) {
   const { contracts: C, cfg, dec, day, minStake } = env;
   const [merchant, setMerchant] = useState(null);
   const [invoices, setInvoices] = useState([]);
@@ -475,7 +634,7 @@ function SellerPage({ env, account, now, refreshKey, act, send, approve, busy })
         </div></section>
       </div>
       {formError && <div className="banner warn">{formError}</div>}
-      <section className="section seller-panel seller-close"><div><div className="eyebrow">ACCOUNT CONTROLS</div><h3>Close seller profile</h3><p className="small muted">Deregistering returns your remaining stake. Cancel open invoices and settle all financed exposure first.</p></div><button className="btn danger" disabled={busy || merchant.exposure > 0n || invoices.some((item) => !item.used && item.expiry >= now)} onClick={() => { if (window.confirm(`Deregister this seller and return ${amount(merchant.stake, dec)} tUSD8 of stake?`)) act("Seller profile closed and stake returned.", () => send("merchants", "deregister", [])); }}>Deregister seller</button></section>
+      <section className="section seller-panel seller-close"><div><div className="eyebrow">ACCOUNT CONTROLS</div><h3>Close seller profile</h3><p className="small muted">Deregistering returns your remaining stake. Cancel open invoices and settle all financed exposure first.</p></div><button className="btn danger" disabled={busy || merchant.exposure > 0n || invoices.some((item) => !item.used && item.expiry >= now)} onClick={() => requestConfirm({ title: "Close seller profile?", message: `Your remaining stake of ${amount(merchant.stake, dec)} tUSD8 will be returned. This action requires a wallet confirmation.`, label: "Continue to wallet", run: () => act("Seller profile closed and stake returned.", () => send("merchants", "deregister", [])) })}>Deregister seller</button></section>
       <section className="section seller-panel seller-invoices" id="mInvoices"><SectionTitle eyebrow="ORDER MANAGEMENT" title="Your invoices"><span className="chip">{invoices.length} total</span></SectionTitle>{invoices.length ? <div className="table-wrap"><table className="sched"><thead><tr><th>Invoice</th><th>Price</th><th>Expires</th><th>Status</th><th>Actions</th></tr></thead><tbody>{invoices.map((item) => {
         const open = !item.used && item.expiry >= now;
         const state = item.used ? "Closed" : open ? "Open" : "Expired";
