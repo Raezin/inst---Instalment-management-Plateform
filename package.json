@@ -4,6 +4,7 @@
   "private": true,
   "packageManager": "pnpm@11.25.0",
   "scripts": {
+    "start": "node scripts/start.js",
     "build": "pnpm -r --if-present build",
     "compile": "pnpm --filter @inst/contracts compile",
     "contracts:compile": "pnpm --filter @inst/contracts compile",

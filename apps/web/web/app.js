@@ -62,6 +62,12 @@
     setTimeout(() => t.remove(), kind === "error" ? 10000 : 6000);
   }
 
+  async function copyText(value) {
+    try { await navigator.clipboard.writeText(value); }
+    catch (_) { const field = document.createElement("textarea"); field.value = value; field.style.position = "fixed"; field.style.opacity = "0"; document.body.appendChild(field); field.select(); document.execCommand("copy"); field.remove(); }
+    toast("Invoice link copied.", "success");
+  }
+
   async function chainNow() {
     try { const b = await S.rpc.send("eth_getBlockByNumber", ["pending", false]); if (b && b.timestamp) return parseInt(b.timestamp, 16); } catch (e) { /* fall through */ }
     return (await S.readProv.getBlock("latest")).timestamp;
@@ -127,7 +133,7 @@
       box.innerHTML = `<button class="btn" id="connect">Connect wallet</button>`;
       $("#connect").onclick = connectWallet;
     } else {
-      box.innerHTML = `<span class="muted small">Install a browser wallet to connect.</span>`;
+      box.innerHTML = `<span class="muted small">Install a browser wallet, then reload.</span>`;
     }
   }
   async function connectWallet() {
@@ -183,9 +189,9 @@
   // ------------------------------------------------------------------ BUY
   function renderBuy() {
     $("#view").innerHTML = `
-      <div class="section"><h1>Buy now, pay over time</h1><p class="muted">Your trust score decides how long and how much you can split. Paying on time raises it; missing payments lowers it.</p><div id="ruler" class="trust"></div><div id="debt"></div></div>
+      <div class="section buy-hero"><div class="eyebrow">CUSTOMER WORKSPACE <span class="live-mark"></span> ON-CHAIN</div><h1>Pay over time.<br><em>Keep the terms clear.</em></h1><p class="muted">Review an invoice, choose a schedule that fits, and see every payment before you commit. Paying on time builds your trust profile.</p><div class="hero-notes"><span><b>0%</b> buyer interest</span><span><b>Clear</b> payment schedule</span><span><b>On-chain</b> payment history</span></div><div id="ruler" class="trust"></div><div id="debt"></div></div>
       <div class="cols">
-        <div class="section"><h2>Pay a seller's invoice</h2><p class="muted small">Sellers give you an invoice number or a link.</p>
+        <div class="section customer-checkout"><div class="eyebrow">CHECKOUT</div><h2>Pay a seller's invoice</h2><p class="muted small">Open the link from your seller, or enter the invoice number.</p>
           <form id="invForm" class="row"><input id="invId" inputmode="numeric" placeholder="Invoice number" aria-label="Invoice number" size="14"><button class="btn" type="submit">Load invoice</button></form>
           <div id="invoice"></div></div>
         <div class="section"><h2>Your plans</h2><div id="plans"></div></div>
@@ -247,7 +253,14 @@
   }
 
   async function refreshBuyLive() {
-    if (S.tab !== "buy" || !S.me) return;
+    if (S.tab !== "buy") return;
+    if (!S.me) {
+      setHTML($("#ruler"), `<div class="connect-state"><div class="connect-icon">↗</div><div><b>Connect a wallet to see your trust profile</b><p class="small muted">You can still load an invoice to review its price and seller. Payments and plan terms appear after you connect.</p></div></div>`);
+      setHTML($("#plans"), `<p class="empty">Connect a wallet to view your payment plans.</p>`);
+      setHTML($("#debt"), "");
+      if (S.inv) renderBuilder();
+      return;
+    }
     const t = await trustSnapshot();
     S.trust = t;
     setHTML($("#ruler"), rulerHTML(t));
@@ -285,6 +298,7 @@
     else if (inv.buyer !== ZERO && inv.buyer.toLowerCase() !== (S.me || "").toLowerCase()) problem = "This invoice was issued to a different wallet.";
     const head = `<div class="stats"><div class="stat"><b class="num">${T(inv.price)}</b><span>Price (tUSD8)</span></div><div class="stat"><b>${short(inv.merchant)}</b><span>Seller</span></div><div class="stat"><b>${inv.maxDays ? dayStr(inv.maxDays * S.DAY) : "Full only"}</b><span>Longest plan the seller allows</span></div></div><p class="small muted">Expires ${rel(inv.expiry)}.</p>`;
     if (problem) { box.innerHTML = head + `<div class="banner warn">${problem}</div>`; return; }
+    if (!S.me) { box.innerHTML = head + `<div class="connect-state"><div><b>Connect your wallet to continue</b><p class="small muted">The invoice is valid. Connect to see your personal terms and choose how to pay.</p></div></div>`; return; }
 
     let inst;
     if (t.tier === 0) inst = `<div class="banner warn">Installments are locked while your trust score is below 40. Pay in full to build it back up.</div>`;
@@ -348,8 +362,9 @@
 
   // ------------------------------------------------------------------ SELL
   function renderSell() {
-    $("#view").innerHTML = `<div class="section"><h1>Sell with pay-later</h1><p class="muted">Get paid right away when a buyer chooses installments. You decide the longest payment period you will offer.</p><div id="mState"></div></div><div id="mInvoices"></div>`;
+    $("#view").innerHTML = `<div class="section seller-hero"><div class="eyebrow">SELLER WORKSPACE <span class="live-mark"></span> MERCHANT PORTAL</div><h1>Sell more.<br><em>Get paid up front.</em></h1><p class="muted">Set your terms once, share a payment link, and receive your payout when a customer checks out. The pool handles the installments.</p><div class="seller-steps"><div><span>01</span><b>Set your terms</b><small>Choose your longest plan and payout wallet.</small></div><div><span>02</span><b>Create an invoice</b><small>Set the price and share a single-use link.</small></div><div><span>03</span><b>Get paid</b><small>Receive funds when the customer buys.</small></div></div></div><section class="section seller-workspace" id="mState"></section><div id="mInvoices"></div>`;
     S.mFormBuilt = false;
+    if (!S.me) { $("#mState").innerHTML = `<div class="connect-state"><div><b>Connect a seller wallet to get started</b><p class="small muted">Register with a stake, set your payment terms, and create shareable invoices.</p></div></div>`; $("#mInvoices").innerHTML = ""; return; }
     refreshSellLive();
   }
   async function refreshSellLive() {
@@ -369,6 +384,13 @@
       return;
     }
     const [stake, expo, md, active] = await Promise.all([S.C.merchants.stakeOf(S.me), S.C.merchants.exposureOf(S.me), S.C.merchants.maxDaysOf(S.me), S.C.merchants.isActive(S.me)]);
+    const [fullSales, allPlanSales] = await Promise.all([
+      S.C.manager.queryFilter(S.C.manager.filters.FullPurchase(null, null, S.me), cfg.fromBlock),
+      S.C.manager.queryFilter(S.C.manager.filters.PlanCreated(null, null, null), cfg.fromBlock),
+    ]);
+    const planSales = allPlanSales.filter((l) => String(l.args.merchant).toLowerCase() === S.me.toLowerCase());
+    const orderCount = fullSales.length + planSales.length;
+    const received = [...fullSales, ...planSales].reduce((sum, l) => sum + l.args.price - l.args.fee, 0n);
     if (S.mFormBuilt !== "main") {
       S.mFormBuilt = "main";
       $("#mState").innerHTML = `<div id="mStats"></div>
@@ -392,23 +414,28 @@
         const id = await S.C.manager.nextInvoiceId();
         const r = await send(S.C.manager, "createInvoice", [price, S.now + Number($("#iExp").value), $("#iBuyer").value.trim() || ZERO]);
         const url = location.origin + "/#invoice=" + id;
-        $("#iOut").innerHTML = `<div class="banner good">Invoice <b>#${id}</b> is ready. Send this link to your buyer:<br><a href="${url}">${url}</a></div>`;
+        $("#iOut").innerHTML = `<div class="invoice-share"><div><span class="eyebrow">INVOICE #${id} · READY TO SHARE</span><a class="share-url" href="${url}">${url}</a></div><button class="btn quiet" id="copyInvoice" type="button">Copy link</button></div>`;
+        $("#copyInvoice").onclick = async (ev) => {
+          const copyBtn = ev.currentTarget;
+          await copyText(url); copyBtn.textContent = "Copied"; setTimeout(() => { if (copyBtn.isConnected) copyBtn.textContent = "Copy link"; }, 1800);
+        };
         return r;
       }, "Invoice created.");
       $("#sDaysBtn").onclick = (e) => act(e.target, () => send(S.C.merchants, "setMaxDays", [Number($("#sDays").value)]), "Plan length updated for new invoices.");
       $("#sPayBtn").onclick = (e) => act(e.target, () => send(S.C.merchants, "setPayout", [$("#sPayout").value.trim()]), "Payout address updated.");
       $("#sStakeBtn").onclick = (e) => act(e.target, async () => { const a = E.parseUnits($("#sStake").value || "0", S.dec); await ensureAllowance(cfg.addresses.merchants, a); return send(S.C.merchants, "addStake", [a]); }, "Stake added.");
     }
-    setHTML($("#mStats"), `<div class="stats"><div class="stat"><b class="num">${T(stake)}</b><span>Your stake</span></div><div class="stat"><b class="num">${T(expo)} / ${T(stake * 10n)}</b><span>Open plans / limit (10× stake)</span></div><div class="stat"><b>${Number(md) ? dayStr(Number(md) * S.DAY) : "Full only"}</b><span>Longest plan you offer</span></div></div>${active ? "" : `<div class="banner warn">Your stake is below ${T(S.minStake)}, so you cannot take new orders. Add to your stake to continue.</div>`}`);
+    setHTML($("#mStats"), `<div class="stats"><div class="stat"><b class="num">${orderCount}</b><span>Customer orders</span></div><div class="stat"><b class="num">${T(received)}</b><span>Paid out to you (tUSD8)</span></div><div class="stat"><b class="num">${T(stake)}</b><span>Your stake</span></div><div class="stat"><b class="num">${T(expo)} / ${T(stake * 10n)}</b><span>Open plans / limit (10× stake)</span></div><div class="stat"><b>${Number(md) ? dayStr(Number(md) * S.DAY) : "Full only"}</b><span>Longest plan you offer</span></div></div>${active ? "" : `<div class="banner warn">Your stake is below ${T(S.minStake)}, so you cannot take new orders. Add to your stake to continue.</div>`}`);
     // invoices
     const logs = await S.C.manager.queryFilter(S.C.manager.filters.InvoiceCreated(null, S.me), cfg.fromBlock);
     const rows = await Promise.all(logs.reverse().map(async (l) => {
       const id = Number(l.args.invoiceId); const inv = await S.C.manager.invoices(id);
       const open = !inv.used && Number(inv.expiry) >= S.now;
       const chip = inv.used ? `<span class="chip">Closed</span>` : open ? `<span class="chip good">Open</span>` : `<span class="chip warn">Expired</span>`;
-      return `<tr><td>#${id}</td><td class="num">${T(inv.price)}</td><td>${chip}</td><td>${open ? `<button class="btn quiet" data-cancel="${id}">Cancel</button>` : ""}</td></tr>`;
+      return `<tr><td>#${id}</td><td class="num">${T(inv.price)}</td><td>${chip}</td><td class="invoice-actions">${open ? `<button class="btn quiet" data-copy-invoice="${id}">Copy link</button><button class="btn quiet" data-cancel="${id}">Cancel</button>` : ""}</td></tr>`;
     }));
-    setHTML($("#mInvoices"), `<div class="section"><h2>Your invoices</h2>${rows.length ? `<table class="sched"><tr><td class="muted">Invoice</td><td class="muted">Price</td><td class="muted">Status</td><td></td></tr>${rows.join("")}</table>` : `<p class="empty">No invoices yet. Create one above.</p>`}</div>`);
+    setHTML($("#mInvoices"), `<div class="section seller-invoices"><div class="section-heading"><div><div class="eyebrow">ORDER MANAGEMENT</div><h2>Your invoices</h2></div><span class="chip">${rows.length} total</span></div>${rows.length ? `<table class="sched"><tr><td class="muted">Invoice</td><td class="muted">Price</td><td class="muted">Status</td><td></td></tr>${rows.join("")}</table>` : `<p class="empty">No invoices yet. Create one above to share a checkout link.</p>`}</div>`);
+    $$('[data-copy-invoice]').forEach((b) => (b.onclick = () => copyText(location.origin + "/#invoice=" + b.dataset.copyInvoice)));
     $$("[data-cancel]").forEach((b) => (b.onclick = () => act(b, () => send(S.C.manager, "cancelInvoice", [Number(b.dataset.cancel)]), "Invoice cancelled.")));
   }
 
@@ -422,10 +449,12 @@
       const sh = await S.C.pool.sharesOf(S.me); const part = (sh * BigInt(b.dataset.wd)) / 100n;
       return send(S.C.pool, "withdraw", [part]);
     }, "Withdrawn.")));
+    if (!S.me) { $("#lStats").innerHTML = `<div class="connect-state"><div><b>Connect a wallet to join the pool</b><p class="small muted">Pool figures and your available balance will appear here.</p></div></div>`; $("#lDepBtn").disabled = true; $$('[data-wd]').forEach((b) => b.disabled = true); return; }
     refreshLendLive();
   }
   async function refreshLendLive() {
     if (S.tab !== "lend" || !S.me) return;
+    $("#lDepBtn").disabled = false; $$('[data-wd]').forEach((b) => (b.disabled = false));
     const one = 10n ** BigInt(S.dec);
     const [ta, rec, idle, util, price, sh] = await Promise.all([S.C.pool.totalAssets(), S.C.pool.receivables(), S.C.pool.idle(), S.C.pool.utilizationBps(), S.C.pool.previewWithdraw(one), S.C.pool.sharesOf(S.me)]);
     const myVal = await S.C.pool.previewWithdraw(sh);

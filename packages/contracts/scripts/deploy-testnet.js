@@ -1,6 +1,6 @@
 // Deploys to a live testnet (Aevum / QDay) using the REAL tUSD8 token.
 //
-//   RPC_URL=<aevum rpc> PRIVATE_KEY=<deployer key> TOKEN_ADDRESS=<tUSD8 address> [DEMO=true] \
+//   PRIVATE_KEY=<funded test wallet key> [DEMO=false] \
 //     node scripts/deploy-testnet.js
 //
 // DEMO=true (default) makes 1 "day" = 30 seconds so a full cycle can be shown live in a demo.
@@ -10,21 +10,45 @@ const fs = require("fs");
 const path = require("path");
 const { deployAll } = require("./deploy");
 
+const AEVUM_TESTNET_CHAIN_ID = 44005n;
+const AEVUM_TUSD8 = "0x456569838f1d43009A91ebA4263147Afd7233483";
+
+// Optional ignored local config, so a test key never needs to be pasted into a command or chat.
+const localEnv = path.join(__dirname, "..", ".env.local");
+if (fs.existsSync(localEnv)) {
+  for (const line of fs.readFileSync(localEnv, "utf8").split(/\r?\n/)) {
+    const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/);
+    if (!match || match[1] in process.env) continue;
+    const value = match[2].replace(/^(?:"([\s\S]*)"|'([\s\S]*)')$/, (_all, doubleQuoted, singleQuoted) => doubleQuoted ?? singleQuoted);
+    process.env[match[1]] = value;
+  }
+}
+
 (async () => {
-  const { RPC_URL, PRIVATE_KEY, TOKEN_ADDRESS } = process.env;
+  const RPC_URL = process.env.RPC_URL || "https://rpc-test.qday.info";
+  const PRIVATE_KEY = process.env.PRIVATE_KEY;
+  const TOKEN_ADDRESS = process.env.TOKEN_ADDRESS || AEVUM_TUSD8;
   const demo = process.env.DEMO !== "false";
-  if (!RPC_URL || !PRIVATE_KEY || !TOKEN_ADDRESS) {
-    console.error("Set RPC_URL, PRIVATE_KEY and TOKEN_ADDRESS (and optionally DEMO=false)."); process.exit(1);
+  if (!PRIVATE_KEY) {
+    console.error("Set PRIVATE_KEY to a funded test wallet in your local environment (and optionally DEMO=false)."); process.exit(1);
   }
   const provider = new ethers.JsonRpcProvider(RPC_URL);
   const net = await provider.getNetwork();
+  if (net.chainId !== AEVUM_TESTNET_CHAIN_ID) {
+    throw new Error(`Refusing deployment: RPC chain ID is ${net.chainId}; expected QDay Aevum testnet (${AEVUM_TESTNET_CHAIN_ID}).`);
+  }
+  if (TOKEN_ADDRESS.toLowerCase() !== AEVUM_TUSD8.toLowerCase()) {
+    throw new Error(`Refusing deployment: TOKEN_ADDRESS must be the official Aevum testnet tUSD8 contract (${AEVUM_TUSD8}).`);
+  }
   const wallet = new ethers.NonceManager(new ethers.Wallet(PRIVATE_KEY, provider));
   const who = await wallet.getAddress();
   console.log(`Network chainId=${net.chainId}  deployer=${who}  balance=${ethers.formatEther(await provider.getBalance(who))}`);
 
   // sanity: the token must look like an ERC-20 with the decimals we expect to handle
   const erc20 = new ethers.Contract(TOKEN_ADDRESS, ["function decimals() view returns (uint8)", "function symbol() view returns (string)"], provider);
-  console.log(`Token ${await erc20.symbol()} decimals=${await erc20.decimals()}`);
+  const [symbol, decimals] = await Promise.all([erc20.symbol(), erc20.decimals()]);
+  if (symbol !== "tUSD8" || decimals !== 6n) throw new Error(`Refusing deployment: expected tUSD8 with 6 decimals; got ${symbol} with ${decimals}.`);
+  console.log(`Token ${symbol} decimals=${decimals}`);
 
   const orig = wallet.sendTransaction.bind(wallet); // pad gas: estimates can miss a storage write
   wallet.sendTransaction = async (tx) => {
