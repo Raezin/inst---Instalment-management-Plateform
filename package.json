@@ -2,7 +2,7 @@
   "name": "inst",
   "version": "1.0.0",
   "private": true,
-  "packageManager": "pnpm@11.25.0",
+  "packageManager": "pnpm@10.34.9",
   "scripts": {
     "start": "node scripts/start.js",
     "build": "pnpm -r --if-present build",
