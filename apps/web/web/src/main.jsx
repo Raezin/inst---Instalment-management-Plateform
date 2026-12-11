@@ -82,18 +82,33 @@ function App() {
         }
       } catch (error) { if (live) setBootError(error.message || "Could not load the chain configuration."); }
     })();
+    return () => { live = false; };
+  }, []);
+
+  useEffect(() => {
     const route = () => {
       const hash = location.hash.slice(1);
       const invoice = hash.match(/^invoice=(\d+)$/);
+      const next = hash === "buy" ? "customer" : hash === "sell" ? "seller" : hash;
+      const requestedRole = (invoice || next === "customer") ? "buyer" : next === "seller" ? "seller" : "";
+
+      if (profile && requestedRole && requestedRole !== profile.role) {
+        const home = profile.role === "seller" ? "seller" : "customer";
+        setInvoiceRoute("");
+        setPage(home);
+        history.replaceState(null, "", `#${home}`);
+        notify(`This wallet is registered for the ${profile.role} portal only.`, "error");
+        return;
+      }
+
       if (invoice) { setInvoiceRoute(invoice[1]); setPage("customer"); return; }
       setInvoiceRoute("");
-      const next = hash === "buy" ? "customer" : hash === "sell" ? "seller" : hash;
       if (["customer", "seller", "pool", "activity"].includes(next)) setPage(next);
     };
     route();
     window.addEventListener("hashchange", route);
-    return () => { live = false; window.removeEventListener("hashchange", route); };
-  }, []);
+    return () => window.removeEventListener("hashchange", route);
+  }, [profile, notify]);
 
   useEffect(() => {
     if (!account || !env) { setProfile(null); setProfileSession(null); setProfileLoading(false); return undefined; }
@@ -112,7 +127,10 @@ function App() {
         setProfile(saved);
         setProfileSession(session);
         setProfileMode(mode);
-        if (saved && !location.hash.startsWith("#invoice=")) setPage(saved.role === "seller" ? "seller" : "customer");
+        if (saved) {
+          const home = saved.role === "seller" ? "seller" : "customer";
+          if (!location.hash.startsWith("#invoice=")) setPage(home);
+        }
         if (notice) notify(notice, "info");
       })
       .catch((error) => {
@@ -157,15 +175,14 @@ function App() {
   }, [env, notify]);
 
   const setRoute = (next) => {
+    const requestedRole = next === "seller" ? "seller" : next === "customer" ? "buyer" : "";
+    if (profile && requestedRole && profile.role !== requestedRole) {
+      notify(`This wallet is registered for the ${profile.role} portal only.`, "error");
+      return;
+    }
     setPage(next);
     setInvoiceRoute("");
     history.replaceState(null, "", `#${next}`);
-    const selectedRole = next === "seller" ? "seller" : next === "customer" ? "buyer" : "";
-    if (selectedRole && account && profile && profile.role !== selectedRole) {
-      saveWalletProfile(account, selectedRole, profileSession, profile)
-        .then((saved) => { setProfile(saved); setProfileMode(saved.mode || profileMode); })
-        .catch((error) => notify(`Workspace changed, but its profile could not be synced: ${error.message}`, "error"));
-    }
   };
 
   const connect = async () => {
@@ -249,10 +266,12 @@ function App() {
   if (account && !profile) return <RoleOnboarding account={account} error={profileError} saving={profileSaving} blocked={Boolean(profileError && profileBackendConfigured)} onRetry={retryProfile} onChoose={chooseRole} />;
 
   const pageTabs = [
-    { id: "customer", label: "Customer", icon: "01" }, { id: "seller", label: "Seller", icon: "02" },
-    { id: "pool", label: "Pool", icon: "03" }, { id: "activity", label: "Activity", icon: "04" },
+    { id: profile?.role === "seller" ? "seller" : "customer", label: profile?.role === "seller" ? "Seller portal" : "Buyer portal", icon: "01" },
+    { id: "pool", label: "Pool", icon: "02" }, { id: "activity", label: "Activity", icon: "03" },
   ];
-  const pageName = page === "customer" ? "Customer" : page === "seller" ? "Seller" : page === "pool" ? "Pool" : "Activity";
+  const portalHome = profile?.role === "seller" ? "seller" : "customer";
+  const visiblePage = page === "seller" && profile?.role === "buyer" ? "customer" : page === "customer" && profile?.role === "seller" ? "seller" : page;
+  const pageName = visiblePage === "customer" ? "Buyer" : visiblePage === "seller" ? "Seller" : visiblePage === "pool" ? "Pool" : "Activity";
   const accountControl = env.cfg.chain.dev
     ? <select id="acctSel" aria-label="Account" value={Math.max(0, devAccounts.indexOf(account))} disabled={!devAccounts.length} onChange={(e) => selectDevAccount(e.target.value)}>{devAccounts.map((a, i) => <option value={i} key={a}>Account {i} · {short(a)}</option>)}</select>
     : account ? <div className="wallet-controls"><button className="wallet-chip" onClick={connect} title="Reconnect wallet"><span className="wallet-dot"/>{short(account)}</button><button className="logout-chip" onClick={disconnect}>Log out</button></div>
@@ -260,32 +279,28 @@ function App() {
 
   return <div className="app">
     <aside className="rail">
-      <a className="brand" href="#customer" onClick={(e) => { e.preventDefault(); setRoute("customer"); }}><span className="brand-mark"/><span>inst</span></a>
-      <div className="nav-group-label">WORKSPACES</div>
-      <div className="workspace-switch sidebar-switch" role="group" aria-label="Switch workspace">
-        <button data-tab="buy" className={page === "customer" ? "active" : ""} onClick={() => setRoute("customer")}><span>◉</span> Customer</button>
-        <button data-tab="sell" className={page === "seller" ? "active" : ""} onClick={() => setRoute("seller")}><span>▣</span> Seller</button>
-      </div>
-      <div className="nav-group-label nav-tools-label">SHARED</div>
-      <nav id="nav" aria-label="Shared sections">
-        {pageTabs.slice(2).map((item) => <button key={item.id} data-tab={item.id === "pool" ? "lend" : item.id} aria-current={page === item.id ? "page" : undefined} onClick={() => setRoute(item.id)}><span className="nav-icon">{item.icon}</span><span>{item.label}</span></button>)}
+      <a className="brand" href={`#${portalHome}`} onClick={(e) => { e.preventDefault(); setRoute(portalHome); }}><span className="brand-mark"/><span>inst</span></a>
+      <div className="nav-group-label">YOUR PORTAL</div>
+      <nav id="nav" aria-label="Portal and account tools">
+        {pageTabs.map((item) => <button key={item.id} data-tab={item.id === "pool" ? "lend" : item.id} aria-current={visiblePage === item.id ? "page" : undefined} onClick={() => setRoute(item.id)}><span className="nav-icon">{item.icon}</span><span>{item.label}</span></button>)}
       </nav>
+      <div className="nav-group-label nav-tools-label">TOOLS</div>
       {env.cfg.chain.dev && <DevClock env={env} now={now} onWarp={() => setRefreshKey((key) => key + 1)} />}
       <div className="rail-foot">{env.cfg.demo ? "Demo clock · test tokens" : "Testnet · no real funds"}</div>
     </aside>
     <main>
       <header className="top">
         <div className="top-context"><div className="netchip" id="netchip"><span className="dot"/>{env.cfg.chain.name}{env.cfg.demo ? " · demo clock" : ""}</div><span className="top-page">{pageName} workspace</span></div>
-        <div className="top-right">{["customer", "seller"].includes(page) && <div className="workspace-switch top-switch" role="group" aria-label="Switch workspace"><button className={page === "customer" ? "active" : ""} onClick={() => setRoute("customer")}>Customer</button><button className={page === "seller" ? "active" : ""} onClick={() => setRoute("seller")}>Seller</button></div>}<div id="acct">{accountControl}</div>{account && <Balance env={env} account={account} send={send} act={act} refreshKey={refreshKey}/>}</div>
+        <div className="top-right"><span className={`portal-chip ${profile?.role || "buyer"}`}>{profile?.role === "seller" ? "SELLER PORTAL" : "BUYER PORTAL"}</span><div id="acct">{accountControl}</div>{account && <Balance env={env} account={account} send={send} act={act} refreshKey={refreshKey}/>}</div>
       </header>
       <div id="view" className="view" aria-live="polite">
-        {page === "customer" && <CustomerPage env={env} account={account} now={now} refreshKey={refreshKey} act={act} send={send} approve={approve} startInvoice={invoiceRoute} busy={busy} />}
-        {page === "seller" && <SellerPage env={env} account={account} now={now} refreshKey={refreshKey} act={act} send={send} approve={approve} busy={busy} requestConfirm={setConfirmAction} />}
-        {page === "pool" && <PoolPage env={env} account={account} refreshKey={refreshKey} act={act} send={send} approve={approve} busy={busy} />}
-        {page === "activity" && <ActivityPage env={env} account={account} refreshKey={refreshKey} />}
+        {visiblePage === "customer" && <CustomerPage env={env} account={account} now={now} refreshKey={refreshKey} act={act} send={send} approve={approve} startInvoice={invoiceRoute} busy={busy} />}
+        {visiblePage === "seller" && <SellerPage env={env} account={account} now={now} refreshKey={refreshKey} act={act} send={send} approve={approve} busy={busy} requestConfirm={setConfirmAction} />}
+        {visiblePage === "pool" && <PoolPage env={env} account={account} refreshKey={refreshKey} act={act} send={send} approve={approve} busy={busy} />}
+        {visiblePage === "activity" && <ActivityPage env={env} account={account} refreshKey={refreshKey} />}
       </div>
     </main>
-    {account && <AgentDock account={account} page={page} events={agentEvents} open={agentOpen} onToggle={() => setAgentOpen((value) => !value)} onNavigate={setRoute} explorer={env.cfg.chain.explorer} />}
+    {account && <AgentDock account={account} page={visiblePage} events={agentEvents} open={agentOpen} onToggle={() => setAgentOpen((value) => !value)} onNavigate={setRoute} explorer={env.cfg.chain.explorer} />}
     {confirmAction && <ConfirmDialog action={confirmAction} onClose={() => setConfirmAction(null)} onConfirm={() => { const action = confirmAction.run; setConfirmAction(null); action(); }} />}
   </div>;
 }
@@ -343,7 +358,7 @@ function ProfileLoadingPage({ account }) {
 }
 
 function RoleOnboarding({ account, error, saving, blocked, onRetry, onChoose }) {
-  return <div className="profile-gate role-gate"><a className="landing-brand" href="#"><span className="brand-mark"/>inst</a><span className="landing-kicker">YOUR WORKSPACE STARTS HERE</span><h1>How will you use inst?</h1><p>Your wallet is your sign-in. Choose the portal that fits you; you can switch workspaces later.</p><div className="onboarding-address"><span className="wallet-dot"/>{short(account)}<span>CONNECTED</span></div>{error && <div className="profile-error"><b>We couldn’t verify your profile.</b><span>{error}</span>{blocked && <button className="btn quiet" onClick={onRetry}>Retry wallet sign-in</button>}</div>}<div className="role-choice-grid"><button disabled={saving || blocked} onClick={() => onChoose("buyer")}><span className="choice-icon">◉</span><small>PERSONAL CHECKOUT</small><b>I’m buying</b><span>View plans, due dates, trust progress, and repay actions.</span><i>Continue as buyer ↗</i></button><button disabled={saving || blocked} onClick={() => onChoose("seller")}><span className="choice-icon seller-choice-icon">▣</span><small>MERCHANT PORTAL</small><b>I’m selling</b><span>Register a business, issue checkout links, and manage payouts.</span><i>Continue as seller ↗</i></button></div><div className="profile-note">{saving ? "Saving your workspace…" : "No password. Signing in only shares your public wallet address."}</div>{!blocked && <div className="local-mode-note">Vercel database is not connected yet. Your role is saved in this browser until the database is configured.</div>}</div>;
+  return <div className="profile-gate role-gate"><a className="landing-brand" href="#"><span className="brand-mark"/>inst</a><span className="landing-kicker">YOUR WORKSPACE STARTS HERE</span><h1>Choose your portal</h1><p>This wallet can use one portal only. Choose carefully; use a different wallet if you need the other role.</p><div className="onboarding-address"><span className="wallet-dot"/>{short(account)}<span>CONNECTED</span></div>{error && <div className="profile-error"><b>We couldn’t verify your profile.</b><span>{error}</span>{blocked && <button className="btn quiet" onClick={onRetry}>Retry wallet sign-in</button>}</div>}<div className="role-choice-grid"><button disabled={saving || blocked} onClick={() => onChoose("buyer")}><span className="choice-icon">◉</span><small>PERSONAL CHECKOUT</small><b>I’m buying</b><span>Use the buyer portal for invoices, payment plans, due dates, and repayments.</span><i>Register as buyer ↗</i></button><button disabled={saving || blocked} onClick={() => onChoose("seller")}><span className="choice-icon seller-choice-icon">▣</span><small>MERCHANT PORTAL</small><b>I’m selling</b><span>Use the seller portal to register your business, issue invoices, and manage payouts.</span><i>Register as seller ↗</i></button></div><div className="profile-note">{saving ? "Saving your portal…" : "Your role is tied to this wallet and cannot be switched later."}</div>{!blocked && <div className="local-mode-note">Vercel database is not connected yet. This local demo saves the role in this browser only.</div>}</div>;
 }
 
 function AgentDock({ account, page, events, open, onToggle, onNavigate, explorer }) {
