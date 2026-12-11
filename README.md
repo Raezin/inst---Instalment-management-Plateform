@@ -207,18 +207,18 @@ The merchant registry has a minimum stake setting enforced by the app/contracts.
 
 ## Wallet sign-in and user profiles
 
-The landing page is available before sign-in. When a user connects a wallet for the first time, the app asks them to choose a buyer or seller role. A profile can include both roles, with one selected as the current workspace; the user can switch workspaces later.
+The landing page is available before sign-in. When a wallet connects for the first time, its owner chooses either the buyer portal or the seller portal. That wallet is permanently assigned one role and cannot switch to the other portal. To use both roles, use two different wallets. Buyer and seller dashboards have separate navigation; shared pool and activity tools remain available without changing the wallet's role.
 
 On Vercel, sign-in works like this:
 
 1. The browser asks the API for a random, one-time message that includes the wallet address and chain ID.
 2. The wallet signs that message. This is a proof that the user controls that wallet; it is not a token payment and should not cost gas.
 3. The API checks the signature, then creates a signed `inst_session` cookie. The cookie is HttpOnly, same-site, and lasts seven days. JavaScript in the page cannot read it.
-4. The profile API reads the wallet address from that verified session and stores the selected role/workspaces in Neon Postgres. It does not trust a wallet address supplied by the page for profile updates.
+4. The profile API reads the wallet address from that verified session and stores the wallet's single role in Neon Postgres. It does not trust a wallet address supplied by the page for profile updates. The server rejects attempts to change a wallet's role after registration.
 
 Challenges expire after five minutes and are single-use. The API creates these two database tables the first time they are needed:
 
-- `wallet_profiles`: the wallet address, selected role, available roles, and created/updated times.
+- `wallet_profiles`: the wallet address, its one buyer or seller role, and created/updated times.
 - `wallet_challenges`: the temporary message, random nonce, chain ID, and expiry time used during sign-in.
 
 The database URL and session-signing secret are server-only. Do not prefix them with `VITE_`; Vite variables with that prefix are exposed to frontend code. If you run the plain Vite app without the wallet-auth API, the UI can keep the profile in that browser's local storage. That local profile is only on that browser and is not shared across devices.

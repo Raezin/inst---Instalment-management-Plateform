@@ -50,6 +50,9 @@ input[type="checkbox"] { min-height: 0; }
 main { min-width: 0; }
 .top { height: 78px; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 38px; background: rgba(244,247,251,.78); backdrop-filter: blur(14px); position: sticky; top: 0; z-index: 10; }
 .top-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.portal-chip { display: inline-flex; align-items: center; min-height: 34px; padding: 0 12px; border: 1px solid rgba(122,149,190,.22); border-radius: 999px; color: #b9c9df; background: rgba(14,22,36,.86); font-size: 9px; font-weight: 800; letter-spacing: .11em; white-space: nowrap; }
+.portal-chip.buyer { color: #9aeaf3; border-color: rgba(100,232,244,.23); }
+.portal-chip.seller { color: #9be5c9; border-color: rgba(92,219,166,.24); }
 .netchip { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 8px 12px; box-shadow: 0 6px 20px rgba(29,50,84,.05); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--good); display: inline-block; }
 .dot.off { background: var(--bad); }

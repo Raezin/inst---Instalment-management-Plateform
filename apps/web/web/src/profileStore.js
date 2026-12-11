@@ -38,12 +38,15 @@ export async function loadWalletProfile(address, signer, chainId) {
 
 export async function saveWalletProfile(address, role, session, currentProfile = null) {
   const existing = (() => { try { return JSON.parse(localStorage.getItem(localKey(address)) || "null"); } catch { return null; } })();
-  const roles = [...new Set([...(currentProfile?.roles || existing?.roles || []), role])];
-  const profile = { walletAddress: address.toLowerCase(), role, roles };
+  const registeredRole = currentProfile?.role || existing?.role;
+  if (registeredRole && registeredRole !== role) {
+    throw new Error(`This wallet is registered as a ${registeredRole}. Use its ${registeredRole} portal, or connect a different wallet.`);
+  }
+  const profile = { walletAddress: address.toLowerCase(), role, roles: [role] };
   if (profileBackendConfigured && session?.authenticated) {
     const result = await readJson(await fetch("/api/profile", {
       method: "PUT", credentials: "same-origin", headers: { "content-type": "application/json" },
-      body: JSON.stringify(profile),
+      body: JSON.stringify({ role }),
     }));
     return { ...result.profile, mode: "vercel" };
   }
